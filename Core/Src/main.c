@@ -71,6 +71,8 @@ static char txBuff[512];
 static char jsonBuff[256];
 static char statusStr[20];
 static int s_demo_mosfet_override = -1; // -1: Tu dong (theo cam bien), 0: Ep ngat, 1: Ep bat
+static uint8_t s_ocp_latched = 0;       // Chot su co qua dong (1: Da qua dong, ngat luon)
+static char s_ocp_reason[40] = "";
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -232,6 +234,14 @@ int main(void)
     uint8_t bms_fault = 0;
     char fault_reason[40] = "NORMAL";
 
+    // 0. Kiem tra neu dang bi chot khoa boi su co Qua Dong (OCP Latch)
+    if (s_ocp_latched)
+    {
+        bms_fault = 1;
+        snprintf(fault_reason, sizeof(fault_reason), "%s", s_ocp_reason);
+        UI_UpdateEdgeAI(3, 99.5f); // Duy tri giao dien canh bao do
+    }
+
     /* Fail safe on missing core electrical measurements. */
     if (!Battery.INA219Ready || !Battery.BusReadOK)
     {
@@ -272,11 +282,14 @@ int main(void)
         snprintf(fault_reason, sizeof(fault_reason), "OTP Temp (%.1fC)", Temp.Temperature);
     }
 
-    // 4. Bao ve Qua dong xa (OCP): Ngat neu dong xa > 3.0A
-    if (!bms_fault && Battery.Current > 3.0f)
+    // 4. Bao ve Qua dong xa (OCP): Ngat neu dong xa > 2.0A
+    if (!bms_fault && Battery.Current > 2.0f)
     {
         bms_fault = 1;
-        snprintf(fault_reason, sizeof(fault_reason), "OCP Curr (%.2fA)", Battery.Current);
+        s_ocp_latched = 1;
+        snprintf(s_ocp_reason, sizeof(s_ocp_reason), "OCP Curr (%.2fA)", Battery.Current);
+        snprintf(fault_reason, sizeof(fault_reason), "%s", s_ocp_reason);
+        UI_UpdateEdgeAI(3, 99.5f); // Kich hoat canh bao do ngay lap tuc
     }
 
     // 5. Bao ve thong minh bang SENTINEL EDGE AI:
@@ -849,7 +862,10 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
                     float ai_sc = 0.0f;
                     if(sscanf(&rxBuffer[7], "%d,%f", &ai_cls, &ai_sc) >= 1)
                     {
-                        UI_UpdateEdgeAI(ai_cls, ai_sc);
+                        if (!s_ocp_latched)
+                        {
+                            UI_UpdateEdgeAI(ai_cls, ai_sc);
+                        }
                     }
                 }
                 // 2. Kiem tra lenh dieu khien MOSFET tu Che do Demo Web (MOSFET:1, MOSFET:0, MOSFET:AUTO)
@@ -858,6 +874,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
                     if(strncmp(&rxBuffer[7], "1", 1) == 0)
                     {
                         s_demo_mosfet_override = 1;  // Ep bat quat (MOSFET PB0 = 1)
+                        s_ocp_latched = 0;           // Reset chot OCP
                     }
                     else if(strncmp(&rxBuffer[7], "0", 1) == 0)
                     {
@@ -866,7 +883,14 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
                     else
                     {
                         s_demo_mosfet_override = -1; // Quay ve tu dong theo cam bien that
+                        s_ocp_latched = 0;           // Reset chot OCP
                     }
+                }
+                else if(strncmp(rxBuffer, "RESET", 5) == 0 || strncmp(rxBuffer, "UNLATCH", 7) == 0)
+                {
+                    s_ocp_latched = 0;
+                    s_demo_mosfet_override = -1;
+                    UI_UpdateEdgeAI(0, 99.0f);
                 }
                 // 3. Kiem tra lenh cau hinh chon pin tu Database (Vi du: SET_PIN:3)
                 else if(strncmp(rxBuffer, "SET_PIN:", 8) == 0)
