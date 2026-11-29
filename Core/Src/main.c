@@ -282,8 +282,8 @@ int main(void)
         snprintf(fault_reason, sizeof(fault_reason), "OTP Temp (%.1fC)", Temp.Temperature);
     }
 
-    // 4. Bao ve Qua dong xa (OCP): Ngat neu dong xa > 2.0A
-    if (!bms_fault && Battery.Current > 2.0f)
+    // 4. Bao ve Qua dong xa (OCP): Ngat neu dong xa > 1.5A
+    if (!bms_fault && Battery.Current > 1.5f)
     {
         bms_fault = 1;
         s_ocp_latched = 1;

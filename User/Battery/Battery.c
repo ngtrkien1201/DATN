@@ -54,19 +54,19 @@ extern uint16_t adc_buffer[5];
 #endif
 
 #ifndef NODE1_RATIO
-#define NODE1_RATIO   2.018f   // Hiệu chuẩn node: TFT 3.70V, VOM 3.86V
+#define NODE1_RATIO   1.984f   // Hiệu chuẩn node: TFT 4.13V, VOM 4.06V
 #endif
 
 #ifndef NODE2_RATIO
-#define NODE2_RATIO   5.980f   // Hiệu chuẩn node: TFT 7.29V, VOM 7.64V
+#define NODE2_RATIO   5.839f   // Hiệu chuẩn node: TFT 8.46V, VOM 8.26V
 #endif
 
 #ifndef NODE3_RATIO
-#define NODE3_RATIO   6.055f   // Hiệu chuẩn node: TFT 11.21V, VOM 11.74V
+#define NODE3_RATIO   5.914f   // Hiệu chuẩn node: TFT 12.48V, VOM 12.19V
 #endif
 
 #ifndef NODE4_RATIO
-#define NODE4_RATIO   6.120f   // Hiệu chuẩn node: TFT 13.13V, VOM 15.84V
+#define NODE4_RATIO   5.970f   // Hiệu chuẩn node: TFT 16.77V, VOM 16.36V
 #endif
 
 void Battery_Update(void)

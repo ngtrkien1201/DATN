@@ -51,7 +51,7 @@ enum AlarmLevel {
     ALARM_FAULT       // Sự cố nguy hiểm: LED Đỏ sáng, còi kêu bíp bíp
 };
 
-AlarmLevel currentAlarm = ALARM_OFF;
+volatile AlarmLevel currentAlarm = ALARM_OFF;
 
 // Che do trinh dien dong bo toan dien:
 // Dieu khien ca 3 LED va Coi ESP32, man hinh TFT LCD va MOSFET PB0 (Quat tai) STM32.
@@ -127,8 +127,8 @@ bool applyGatewayCommand(const String &command)
         currentAlarm = telemetryAlarm;
         demoAiClass = 0;
         // Thoat demo: Tra lai tu dong cho cam bien STM32 dong thoi reset man hinh TFT ve dung trang thai AI
-        const char* exitAiRes = (currentAlarm == ALARM_SAFE) ? "AI_RES:0,99.0" :
-                                ((currentAlarm == ALARM_WARNING) ? "AI_RES:5,85.0" : "AI_RES:1,99.5");
+        const char* exitAiRes = (currentAlarm == ALARM_FAULT) ? "AI_RES:1,99.5" :
+                                ((currentAlarm == ALARM_WARNING) ? "AI_RES:5,85.0" : "AI_RES:0,99.0");
         sendStm32Command("MOSFET:AUTO", exitAiRes);
     } else {
         return false;
@@ -151,7 +151,7 @@ const char* AI_CLASS_NAMES[] = {
 // Cấu hình ngưỡng bảo vệ vật lý an toàn (Safety Guardrails) mới cho Pack 4S
 #define CELL_OV_THRESHOLD   4.20f   // Quá áp Cell (> 4.20V theo chuẩn Li-ion NMC)
 #define CELL_UV_THRESHOLD   3.00f   // Sụt áp Cell (< 3.00V ngắt bảo vệ xả sâu)
-#define PACK_OC_THRESHOLD   2.00f   // Quá dòng Pack (|I| > 2.0A theo C-rate 1C)
+#define PACK_OC_THRESHOLD   1.50f   // Quá dòng Pack (|I| > 1.5A)
 #define PACK_OT_THRESHOLD   50.0f   // Quá nhiệt Pack (T > 50.0°C)
 #define CELL_IMBALANCE_MAX  0.20f   // Độ lệch áp tối đa giữa các cell (200mV)
 
@@ -333,6 +333,10 @@ void processBatteryTelemetry(String jsonString)
     // Nếu Pack Voltage < 1.0V → STM32 đang chạy bằng USB nhưng chưa lắp pin
     // Bỏ qua AI inference để tránh báo Under-voltage giả
     if (pack_v < 1.0f) {
+        telemetryAlarm = ALARM_OFF;
+        if (demoMode == DEMO_DISABLED) {
+            currentAlarm = ALARM_OFF;
+        }
         Serial.println("-> [GATEWAY] Chưa lắp pin (Pack V < 1.0V). Bỏ qua AI & HTTP POST.");
         return;
     }
@@ -424,7 +428,7 @@ void processBatteryTelemetry(String jsonString)
 
         if      (cell_v > CELL_OV_THRESHOLD)                                                cell_class = 1;
         else if (cell_v < CELL_UV_THRESHOLD)                                                cell_class = 2;
-        else if (abs(I) > PACK_OC_THRESHOLD)                                                cell_class = 3;
+        else if (fabsf(I) > PACK_OC_THRESHOLD)                                              cell_class = 3;
         else if (T > PACK_OT_THRESHOLD)                                                     cell_class = 4;
         else if (cell_imbalance > CELL_IMBALANCE_MAX && pack_soc > 5 && cell_v == min_cell_v) cell_class = 5;
 
@@ -435,21 +439,21 @@ void processBatteryTelemetry(String jsonString)
     // BƯỚC 3: PACK GUARDRAIL OVERRIDE (Ưu tiên an toàn vật lý tuyệt đối)
     // Thu thập toàn bộ cờ lỗi (Fault_Flags) và phân xử nhãn chính theo thứ tự ưu tiên:
     // 1. Over-voltage > 2. Under-voltage > 3. Over-current > 4. Over-temperature > 5. Cell-Imbalance
-    // Nếu không vi phạm ngưỡng cứng thì GIỮ NGUYÊN kết quả suy luận từ mô hình AI (TFLite)
+    // Nếu không vi phạm ngưỡng cứng nào thì không cho TFLite tự kích báo động giả
     // ============================================================
     String fault_flags = "";
     if (max_cell_v > CELL_OV_THRESHOLD) { fault_flags += (fault_flags.length() > 0 ? ",OV" : "OV"); }
     if (min_cell_v < CELL_UV_THRESHOLD) { fault_flags += (fault_flags.length() > 0 ? ",UV" : "UV"); }
-    if (abs(I) > PACK_OC_THRESHOLD)     { fault_flags += (fault_flags.length() > 0 ? ",OC" : "OC"); }
+    if (fabsf(I) > PACK_OC_THRESHOLD)   { fault_flags += (fault_flags.length() > 0 ? ",OC" : "OC"); }
     if (T > PACK_OT_THRESHOLD)          { fault_flags += (fault_flags.length() > 0 ? ",OT" : "OT"); }
     if (cell_imbalance > CELL_IMBALANCE_MAX && pack_soc > 5) {
         fault_flags += (fault_flags.length() > 0 ? ",CI" : "CI");
     }
 
-    // Phân xử nhãn chính: Chỉ override khi phát hiện lỗi vật lý rõ ràng
+    // Phân xử nhãn chính: Chỉ cho phép báo lỗi khi thực sự vi phạm ngưỡng an toàn vật lý
     if      (max_cell_v > CELL_OV_THRESHOLD) { pack_ai_class = 1; pack_ai_score = 99.5f; }
     else if (min_cell_v < CELL_UV_THRESHOLD) { pack_ai_class = 2; pack_ai_score = 99.5f; }
-    else if (abs(I) > PACK_OC_THRESHOLD)     { pack_ai_class = 3; pack_ai_score = 99.5f; }
+    else if (fabsf(I) > PACK_OC_THRESHOLD)   { pack_ai_class = 3; pack_ai_score = 99.5f; }
     else if (T > PACK_OT_THRESHOLD)          { pack_ai_class = 4; pack_ai_score = 99.5f; }
     else if (cell_imbalance > CELL_IMBALANCE_MAX && pack_soc > 5) {
         pack_ai_class = 5;
@@ -457,9 +461,13 @@ void processBatteryTelemetry(String jsonString)
         Serial.printf("-> [CẢNH BÁO 4S] Lệch cell bất thường: %.3f V (SOC=%d%%)!\n", cell_imbalance, pack_soc);
     }
     else {
-        // NẾU KHÔNG VI PHẠM NGƯỠNG CỨNG: Giữ nguyên kết quả suy luận từ Edge AI Model
-        // Nếu AI đoán Normal (0) thì điểm tin cậy cao
-        if (pack_ai_class == 0 && pack_ai_score < 50.0f) {
+        // Toàn bộ thông số nằm trong vùng an toàn -> chặn báo động giả từ TFLite
+        if (pack_ai_class != 0) {
+            Serial.printf("-> [AI GUARD] Chan bao dong gia tu TFLite: class=%d (%.1f%%) -> ep ve Normal\n",
+                          pack_ai_class, pack_ai_score);
+            pack_ai_class = 0;
+            pack_ai_score = 95.0f;
+        } else if (pack_ai_score < 50.0f) {
             pack_ai_score = 95.0f;
         }
     }

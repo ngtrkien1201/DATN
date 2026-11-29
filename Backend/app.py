@@ -269,7 +269,7 @@ def export_csv():
             flags.append('OV')
         if min_v < 3.00 and pack_v > 1.0:
             flags.append('UV')
-        if curr > 2.0:
+        if curr > 1.5:
             flags.append('OC')
         if temp > 50.0:
             flags.append('OT')

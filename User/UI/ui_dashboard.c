@@ -438,7 +438,7 @@ void UI_UpdateDashboard(void)
             current_ai_class = 1; ai_name = "QUA AP   "; ai_col = EV_RED;
         } else if (min_cv < 3.00f && Battery.Voltage > 1.0f) {
             current_ai_class = 2; ai_name = "SUT AP   "; ai_col = EV_RED;
-        } else if (fabsf(Battery.Current) > 2.0f) {
+        } else if (fabsf(Battery.Current) > 1.5f) {
             current_ai_class = 3; ai_name = "QUA DONG "; ai_col = EV_RED;
         } else if (Temp.Temperature > 50.0f) {
             current_ai_class = 4; ai_name = "QUA NHIET"; ai_col = EV_RED;

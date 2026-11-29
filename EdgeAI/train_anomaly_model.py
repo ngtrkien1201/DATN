@@ -31,9 +31,9 @@ for _ in range(150):
     y.append(2)
 
 # Class 3: Over-current (Quá dòng)
-# |I| > 2.0A (dựa theo C-rate 1C của pack 2200mAh)
+# |I| > 1.5A
 for _ in range(150):
-    current = random.uniform(2.0, 3.5) if random.random() > 0.5 else random.uniform(-3.5, -2.0)
+    current = random.uniform(1.5, 3.5) if random.random() > 0.5 else random.uniform(-3.5, -1.5)
     X.append([random.uniform(3.30, 4.20), current, random.uniform(30.0, 45.0), random.uniform(20, 90)])
     y.append(3)
 
