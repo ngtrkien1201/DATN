@@ -34,7 +34,7 @@ class BatteryTwin:
         self.twin_ocv = 0.0
         self.twin_terminal_v = 0.0
         self.internal_twin_soc = None
-        self.internal_twin_soh = 100.0
+        self.internal_twin_soh = None
         self.internal_twin_temp = 25.0
         self.remaining_capacity = self.capacity_Ah
         self.cycle_count = 0
@@ -134,9 +134,12 @@ class BatteryTwin:
             status = "Discharging" if I > 0.01 else ("Charging" if I < -0.01 else "Idle")
         self.real_state['status'] = status
 
+        if self.internal_twin_soh is None:
+            real_soh = self.real_state.get('soh')
+            self.internal_twin_soh = real_soh if (real_soh is not None and real_soh > 0) else 100.0
+
         if dt > 5.0 or self.internal_twin_soc is None:
             self.internal_twin_soc = self.real_state['soc']
-            self.internal_twin_soh = self.real_state['soh']
             self.internal_twin_temp = self.real_state['temperature'] if self.real_state.get('temperature') is not None else 25.0
             self.V_p = 0.0
             dt = 1.0

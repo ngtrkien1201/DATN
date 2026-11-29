@@ -886,6 +886,10 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
                         s_ocp_latched = 0;           // Reset chot OCP
                     }
                 }
+                else if(strncmp(rxBuffer, "RESET_SOH", 9) == 0)
+                {
+                    SOH_RequestReset();
+                }
                 else if(strncmp(rxBuffer, "RESET", 5) == 0 || strncmp(rxBuffer, "UNLATCH", 7) == 0)
                 {
                     s_ocp_latched = 0;

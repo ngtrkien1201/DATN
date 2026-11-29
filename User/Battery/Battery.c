@@ -34,8 +34,13 @@ void Battery_Init(INA219_t *ina219)
     }
     SOC_Init(initial_voltage / 4.0f);
     
-    // Khởi tạo SOH
+    // Khởi tạo SOH (đọc lại từ Flash nội nếu có)
     SOH_Init();
+    Battery.SOH = (uint8_t)(SOH_Get() + 0.5f);
+    for (int i = 0; i < 4; i++)
+    {
+        Battery.CellSOH[i] = Battery.SOH;
+    }
 }
 
 /******************************************************************************
@@ -328,5 +333,9 @@ void Battery_Update(void)
     // Bước 5: Lấy giá trị SOC và SOH cuối cùng lưu vào struct (làm tròn số nguyên chuẩn)
     Battery.SOC = (uint8_t)(SOC_Get() + 0.5f);
     Battery.SOH = (uint8_t)(SOH_Get() + 0.5f);
+    for (int i = 0; i < 4; i++)
+    {
+        Battery.CellSOH[i] = Battery.SOH;
+    }
     // -------------------------------------------------------------
 }

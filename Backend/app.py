@@ -402,9 +402,20 @@ def simulate_scenario():
 
 @app.route('/api/reset_soh', methods=['POST'])
 def reset_soh():
-    """ Endpoint để gửi lệnh RESET_SOH tới phần cứng """
+    """ Endpoint để gửi lệnh RESET_SOH tới phần cứng và đặt lại Digital Twin SOH """
     try:
         save_pending_command("RESET_SOH")
+        _load_state()
+        battery_twin_instance.internal_twin_soh = 100.0
+        battery_twin_instance.cycle_count = 0
+        battery_twin_instance.coulomb_accumulator = 0.0
+        battery_twin_instance.csoh = [100, 100, 100, 100]
+        battery_twin_instance.soh_history = []
+        battery_twin_instance.real_state['soh'] = 100.0
+        battery_twin_instance.twin_state['soh'] = 100.0
+        for cell in battery_twin_instance.cell_twins:
+            cell['soh'] = 100.0
+        _save_state()
         return jsonify({"status": "success", "message": "Command RESET_SOH queued for ESP32"}), 200
     except Exception as e:
         return jsonify({"status": "error", "error": str(e)}), 500
