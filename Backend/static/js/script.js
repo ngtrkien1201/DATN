@@ -232,6 +232,10 @@ function updateAlerts(d, timeStr) {
     } else if (d.real.voltage < 10.0 && d.real.voltage > 0) {
         alertsHtml += `<div class="alert-item alert-danger"><i data-lucide="battery-warning"></i> Cảnh báo sụt áp sâu Pack: ${d.real.voltage}V < 10.0V! Cần ngắt tải ngay.</div>`;
     }
+
+    if (Math.abs(Number(d.real.current || 0)) > 1.5) {
+        alertsHtml += `<div class="alert-item alert-danger"><i data-lucide="zap"></i> Cảnh báo quá dòng: ${d.real.current}A vượt ngưỡng an toàn 1.5A!</div>`;
+    }
     
     if (d.real.soc <= 15.0 && d.real.soc > 0) {
         alertsHtml += `<div class="alert-item alert-warning"><i data-lucide="battery"></i> Dung lượng pin thấp: SOC = ${d.real.soc}%. Khuyến nghị sạc bổ sung.</div>`;
@@ -712,11 +716,16 @@ function renderDashboard(d) {
                 if (!lastRecordedAnomaly || lastRecordedAnomaly.class !== faultName || (nowSec - lastRecordedAnomaly.time > 10)) {
                     const emptyEl = tbody.querySelector('.empty-state');
                     if (emptyEl) tbody.removeChild(emptyEl);
-                    const row = document.createElement('tr');
-                    const badgeClass = d.edge_ai.status_label === 'Alert' ? 'badge-red' : 'badge-orange';
-                    row.innerHTML = `<td>${timeStr}</td><td><span class="status-badge ${badgeClass}">${faultName}</span></td><td>${(d.edge_ai.anomaly_score * 100).toFixed(1)}%</td><td>${d.real.voltage} V</td><td>${d.real.current} A</td><td>${d.real.temperature} °C</td>`;
-                    tbody.insertBefore(row, tbody.firstChild);
-                    if (tbody.children.length > 50) tbody.removeChild(tbody.lastChild);
+                    addAnomalyRow(tbody, {
+                        time: timeStr,
+                        faultName: faultName,
+                        score: d.edge_ai.anomaly_score.toFixed(2),
+                        voltage: Number(d.real.voltage || 0).toFixed(2),
+                        current: Number(d.real.current || 0).toFixed(2),
+                        temperature: Number(d.real.temperature || 0).toFixed(1),
+                        level: d.edge_ai.status_label
+                    });
+                    if (window.lucide) lucide.createIcons();
                     lastRecordedAnomaly = { class: faultName, time: nowSec };
                 }
             }

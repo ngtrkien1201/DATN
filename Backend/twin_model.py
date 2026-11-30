@@ -377,6 +377,9 @@ class BatteryTwin:
         # Đánh giá mức độ an toàn của kịch bản & Tính Giới hạn dòng an toàn (SOP)
         is_safe = True
         risk_reasons = []
+        if abs(I) > 1.5:
+            is_safe = False
+            risk_reasons.append(f"Quá dòng ngưỡng bảo vệ ({abs(I):.2f}A > 1.5A)")
         if sim_v < 11.2:
             is_safe = False
             risk_reasons.append("Sụt áp quá ngưỡng cắt (V < 11.2V)")
@@ -388,7 +391,7 @@ class BatteryTwin:
             risk_reasons.append("Cạn kiệt dung lượng (< 10%)")
             
         max_safe_current = max(0.5, round((sim_ocv - 12.0 - sim_Vp) / max(self.R0, 0.05), 1))
-        max_safe_current = min(max_safe_current, 3.5)
+        max_safe_current = min(max_safe_current, 1.5)
         status_eval = "AN TOÀN" if is_safe else "CẢNH BÁO NGUY HIỂM"
         recommendation = "Kịch bản khả thi. Tải vận hành an toàn." if is_safe else f"Khuyến nghị giảm tải. Lý do: {', '.join(risk_reasons)}."
         
