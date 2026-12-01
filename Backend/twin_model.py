@@ -53,7 +53,7 @@ class BatteryTwin:
         self.soh_history = []
 
         # 5. TRẠNG THÁI THỰC TẾ & MÔ PHỎNG
-        self.real_state = {'voltage': 0.0, 'current': 0.0, 'temperature': 0.0, 'soc': 0.0, 'soh': 0.0, 'power': 0.0, 'energy': 0.0, 'status': 'Idle'}
+        self.real_state = {'voltage': 0.0, 'current': 0.0, 'temperature': 0.0, 'soc': 0.0, 'soh': 0.0, 'power': 0.0, 'energy': 0.0, 'status': 'Idle', 'ocp_latched': False, 'mosfet_on': True}
         self.twin_state = {'voltage': 0.0, 'current': 0.0, 'temperature': 0.0, 'soc': 0.0, 'soh': 0.0, 'ocv': 0.0, 'terminal_voltage': 0.0, 'polarization_voltage': 0.0, 'internal_resistance': 0.0, 'remaining_capacity': 0.0, 'cycle_count': 0, 'status': 'Idle'}
         self.errors = {'voltage': 0.0, 'voltage_mv': 0.0, 'soc': 0.0, 'soh': 0.0, 'temperature': 0.0}
         self.validation = {'v_mae': 0.0, 'v_rmse': 0.0, 'v_max_err': 0.0, 'soc_mae': 0.0}
@@ -103,6 +103,8 @@ class BatteryTwin:
         self.real_state['temperature'] = real_data.get('T', 0.0)
         self.real_state['soc'] = real_data.get('SOC', 0.0)
         self.real_state['soh'] = real_data.get('SOH', 0.0)
+        self.real_state['ocp_latched'] = bool(int(real_data.get('OCP') or 0))
+        self.real_state['mosfet_on'] = bool(int(real_data['MOS'])) if real_data.get('MOS') is not None else True
         
         # Lưu trữ trạng thái AI (Nếu có gửi lên từ ESP32)
         if 'AI_Class' in real_data:
@@ -503,6 +505,10 @@ class BatteryTwin:
         ai_class_idx = self.edge_ai_state.get('AI_Class', 0)
         ai_confidence = self.edge_ai_state.get('AI_Score', 100.0)
         ai_time_ms = self.edge_ai_state.get('AI_Time', 0)
+        if self.real_state.get('ocp_latched') and ai_class_idx == 0:
+            ai_class_idx = 3
+            ai_confidence = 99.5
+            ai_time_ms = max(ai_time_ms, 1)
         
         AI_CLASS_MAP = {
             0: "Normal Operation",

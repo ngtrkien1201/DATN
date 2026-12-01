@@ -92,6 +92,7 @@
                         <div class="twin-item"><span>Công suất</span><strong id="ov-p">-- W</strong></div>
                         <div class="twin-item"><span>Mức pin (SOC)</span><strong id="ov-soc" class="text-green">-- %</strong></div>
                         <div class="twin-item"><span>Tuổi thọ (SOH)</span><strong id="ov-soh" class="text-blue">-- %</strong></div>
+                        <div class="twin-item"><span>Bảo vệ MOSFET (PB0)</span><strong id="ov-mos" class="text-green">--</strong></div>
                     </div>
                     <!-- 4S Cells -->
                     <div class="glass-panel p-4">
@@ -634,6 +635,14 @@
                         <h3 class="section-title text-orange" style="color: #ff3366;"><i data-lucide="refresh-cw"></i> Quản trị & Bảo trì Phần cứng</h3>
                         <p class="text-sm text-muted mb-2">Công cụ can thiệp và khôi phục cài đặt gốc cho các thiết bị nhúng.</p>
                         
+                        <div class="mt-4" style="background: rgba(245,158,11,0.1); padding: 15px; border-radius: 10px; border: 1px solid rgba(245,158,11,0.3);">
+                            <h4 style="color: #f59e0b; font-size: 0.95rem; margin-bottom: 5px;">Mở khóa Bảo vệ Quá dòng (OCP Unlatch)</h4>
+                            <p class="text-xs text-muted" style="margin-bottom: 12px;">Khi mạch tự ngắt MOSFET PB0 do quá dòng (&gt; 1.5 A), tải sẽ bị khóa cứng. Hãy rút hoặc giảm tải trước khi bấm mở khóa.</p>
+                            <button type="button" class="btn-primary" style="background: linear-gradient(135deg, #f59e0b, #ea580c); width: 100%; border: none;" onclick="unlatchOCP()">
+                                <i data-lucide="unlock"></i> Mở khóa Tải (UNLATCH OCP)
+                            </button>
+                        </div>
+
                         <div class="mt-4" style="background: rgba(255,51,102,0.1); padding: 15px; border-radius: 10px; border: 1px solid rgba(255,51,102,0.3);">
                             <h4 style="color: #ff3366; font-size: 0.95rem; margin-bottom: 5px;">Khôi phục Tuổi thọ Pin SOH về 100%</h4>
                             <p class="text-xs text-muted" style="margin-bottom: 15px;">Cảnh báo: Chỉ bấm thao tác này khi bạn đã thay 4 viên pin mới hoàn toàn. Lệnh này sẽ xóa Flash STM32 và đưa SOH 4 cell về 100%.</p>
@@ -658,6 +667,6 @@
     </div>
 
     <script>lucide.createIcons();</script>
-    <script src="{{ url_for('static', filename='js/script.js') }}?v=2.3"></script>
+    <script src="{{ url_for('static', filename='js/script.js') }}?v=2.4"></script>
 </body>
 </html>

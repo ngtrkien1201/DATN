@@ -63,6 +63,16 @@ def receive_telemetry():
         ai_score = float(data.get('AI_Score') or 0.0)
         ai_time = int(data.get('AI_Time') or 0)
         fault_flags = str(data.get('Fault_Flags') or 'NORMAL')
+        ocp_latched = bool(int(data.get('OCP') or 0))
+        mosfet_on = bool(int(data['MOS'])) if data.get('MOS') is not None else True
+        if ocp_latched:
+            if ai_class == 0:
+                ai_class = 3
+                ai_score = 99.5
+            if fault_flags == 'NORMAL':
+                fault_flags = 'OC'
+            elif 'OC' not in fault_flags:
+                fault_flags = f"{fault_flags},OC"
         
         # Arrays from ESP32 4S
         cv_raw = data.get('CV', [0.0, 0.0, 0.0, 0.0])
@@ -101,7 +111,9 @@ def receive_telemetry():
             csoc=csoc,
             csoh=csoh,
             cai_class=cai_class,
-            fault_flags=fault_flags
+            fault_flags=fault_flags,
+            ocp_latched=ocp_latched,
+            mosfet_on=mosfet_on
         )
         
         # Kiểm tra xem có lệnh chờ nào không để gửi về cho ESP32 (0 delay, tiết kiệm request)
@@ -141,7 +153,9 @@ def get_dashboard():
         "csoh": data.get('csoh', [100, 100, 100, 100]),
         "cai_class": data.get('cai_class', [0, 0, 0, 0]),
         "ai_class": data.get('ai_class', 0),
-        "fault_flags": data.get('fault_flags', 'NORMAL')
+        "fault_flags": data.get('fault_flags', 'NORMAL'),
+        "ocp_latched": bool(data.get('ocp_latched', False)),
+        "mosfet_on": bool(data.get('mosfet_on', True))
     })
 
 @app.route('/api/monitor', methods=['GET'])
@@ -269,7 +283,7 @@ def export_csv():
             flags.append('OV')
         if min_v < 3.00 and pack_v > 1.0:
             flags.append('UV')
-        if curr > 1.5:
+        if curr > 1.5 or doc.get('ocp_latched'):
             flags.append('OC')
         if temp > 50.0:
             flags.append('OT')

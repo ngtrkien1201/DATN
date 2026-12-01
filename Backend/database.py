@@ -48,7 +48,7 @@ ensure_mongo_connection()
 def init_db():
     ensure_mongo_connection()
 
-def insert_data(voltage, current, power, energy, temperature, soc, soh, status, twin_ocv=0.0, twin_r0=0.0, twin_vp=0.0, ai_class=0, ai_score=0.0, ai_time=0, cv=None, csoc=None, csoh=None, cai_class=None, fault_flags="NORMAL"):
+def insert_data(voltage, current, power, energy, temperature, soc, soh, status, twin_ocv=0.0, twin_r0=0.0, twin_vp=0.0, ai_class=0, ai_score=0.0, ai_time=0, cv=None, csoc=None, csoh=None, cai_class=None, fault_flags="NORMAL", ocp_latched=False, mosfet_on=True):
     now_iso = datetime.now(timezone.utc).isoformat()
     data = {
         "timestamp": now_iso,
@@ -67,6 +67,8 @@ def insert_data(voltage, current, power, energy, temperature, soc, soh, status, 
         "ai_score": ai_score,
         "ai_time": ai_time,
         "fault_flags": fault_flags,
+        "ocp_latched": bool(ocp_latched),
+        "mosfet_on": bool(mosfet_on),
         "cv": cv if cv is not None else [0.0, 0.0, 0.0, 0.0],
         "csoc": csoc if csoc is not None else [0, 0, 0, 0],
         "csoh": csoh if csoh is not None else [100, 100, 100, 100],

@@ -26,6 +26,7 @@
 #include "Temperature.h"
 #include "BatteryConfig.h"
 #include "SOH.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "st7789.h"
@@ -68,7 +69,7 @@ char rxBuffer[50];
 uint8_t rxIndex = 0;
 uint16_t adc_buffer[5]; // [0]=Temp, [1]=V1, [2]=V2, [3]=V3, [4]=V4
 static char txBuff[512];
-static char jsonBuff[256];
+static char jsonBuff[320];
 static char statusStr[20];
 static int s_demo_mosfet_override = -1; // -1: Tu dong (theo cam bien), 0: Ep ngat, 1: Ep bat
 static uint8_t s_ocp_latched = 0;       // Chot su co qua dong (1: Da qua dong, ngat luon)
@@ -226,7 +227,6 @@ int main(void)
     /* USER CODE BEGIN 3 */
 		Battery_Update();
     Temperature_Update();
-    UI_UpdateDashboard(); // Cập nhật màn hình TFT EV Dashboard
 
     // ==========================================================
     // THUAT TOAN MACH BAO VE BMS (DIEU KHIEN MOSFET PB0)
@@ -243,7 +243,7 @@ int main(void)
     }
 
     /* Fail safe on missing core electrical measurements. */
-    if (!Battery.INA219Ready || !Battery.BusReadOK)
+    if (!bms_fault && (!Battery.INA219Ready || !Battery.BusReadOK || !Battery.CurrentReadOK))
     {
         bms_fault = 1;
         snprintf(fault_reason, sizeof(fault_reason), "SENSOR ERROR");
@@ -266,7 +266,7 @@ int main(void)
     {
         for (int i = 0; i < 4; i++)
         {
-            if (Battery.CellVoltage[i] > (BatteryConfig.MaxVoltage + 0.05f))
+            if (Battery.CellVoltage[i] > BatteryConfig.MaxVoltage)
             {
                 bms_fault = 1;
                 snprintf(fault_reason, sizeof(fault_reason), "OVP Cell %d (%.2fV)", i + 1, Battery.CellVoltage[i]);
@@ -276,14 +276,14 @@ int main(void)
     }
 
     // 3. Bao ve Qua nhiet (OTP): Ngat neu nhiet do > 55 do C
-    if (!bms_fault && Temp.Voltage > 0.05f && Temp.Temperature > 55.0f)
+    if (!bms_fault && Temp.Voltage > 0.05f && Temp.Temperature > 50.0f)
     {
         bms_fault = 1;
         snprintf(fault_reason, sizeof(fault_reason), "OTP Temp (%.1fC)", Temp.Temperature);
     }
 
-    // 4. Bao ve Qua dong xa (OCP): Ngat neu dong xa > 1.5A
-    if (!bms_fault && Battery.Current > 1.5f)
+    // 4. Bao ve Qua dong 2 chieu (OCP): Ngat neu |I| > 1.5A
+    if (!bms_fault && fabsf(Battery.Current) > 1.5f)
     {
         bms_fault = 1;
         s_ocp_latched = 1;
@@ -328,6 +328,7 @@ int main(void)
         }
     }
     // ==========================================================
+    UI_UpdateDashboard(); // Cap nhat man hinh TFT ngay sau khi xet bao ve
 
 		switch(Battery.Status)
 {
@@ -405,6 +406,7 @@ int main(void)
 		// Gửi JSON riêng biệt để đảm bảo không bị cắt xén
 		sprintf(jsonBuff,
 			"JSON: {\"V\":%.3f,\"I\":%.3f,\"P\":%.3f,\"E\":%.6f,\"T\":%.1f,\"SOC\":%d,\"SOH\":%d,"
+			"\"OCP\":%d,\"MOS\":%d,"
 			"\"CV\":[%.3f,%.3f,%.3f,%.3f],\"CSOC\":[%d,%d,%d,%d]}\r\n",
 			Battery.Voltage,
 			Battery.Current,
@@ -413,6 +415,8 @@ int main(void)
 			Temp.Temperature,
 			Battery.SOC,
 			Battery.SOH,
+			s_ocp_latched ? 1 : 0,
+			(HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_0) == GPIO_PIN_SET) ? 1 : 0,
 			Battery.CellVoltage[0], Battery.CellVoltage[1], Battery.CellVoltage[2], Battery.CellVoltage[3],
 			Battery.CellSOC[0], Battery.CellSOC[1], Battery.CellSOC[2], Battery.CellSOC[3]);
 		HAL_UART_Transmit(&huart1,
@@ -433,7 +437,28 @@ int main(void)
     }
     // -----------------------------------------------
 
-    HAL_Delay(1000);
+    // Giam sat qua dong nhanh moi 100ms trong luc cho chu ky 1s
+    for (int tick = 0; tick < 10; tick++)
+    {
+        HAL_Delay(100);
+        if (s_demo_mosfet_override == -1 && !s_ocp_latched && Battery.INA219Ready)
+        {
+            int16_t fast_ma = 0;
+            if (INA219_ReadCurrent(&ina219, &fast_ma) == HAL_OK)
+            {
+                float fast_a = fast_ma / 1000.0f;
+                if (fabsf(fast_a) > 1.5f)
+                {
+                    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_0, GPIO_PIN_RESET);
+                    s_ocp_latched = 1;
+                    Battery.Current = fast_a;
+                    snprintf(s_ocp_reason, sizeof(s_ocp_reason), "OCP Curr (%.2fA)", fast_a);
+                    UI_UpdateEdgeAI(3, 99.5f);
+                    break;
+                }
+            }
+        }
+    }
   }
   /* USER CODE END 3 */
 }
@@ -875,6 +900,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
                     {
                         s_demo_mosfet_override = 1;  // Ep bat quat (MOSFET PB0 = 1)
                         s_ocp_latched = 0;           // Reset chot OCP
+                        s_ocp_reason[0] = '\0';
                     }
                     else if(strncmp(&rxBuffer[7], "0", 1) == 0)
                     {
@@ -884,6 +910,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
                     {
                         s_demo_mosfet_override = -1; // Quay ve tu dong theo cam bien that
                         s_ocp_latched = 0;           // Reset chot OCP
+                        s_ocp_reason[0] = '\0';
                     }
                 }
                 else if(strncmp(rxBuffer, "RESET_SOH", 9) == 0)
@@ -893,6 +920,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
                 else if(strncmp(rxBuffer, "RESET", 5) == 0 || strncmp(rxBuffer, "UNLATCH", 7) == 0)
                 {
                     s_ocp_latched = 0;
+                    s_ocp_reason[0] = '\0';
                     s_demo_mosfet_override = -1;
                     UI_UpdateEdgeAI(0, 99.0f);
                 }
@@ -902,7 +930,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
                     int id = 0;
                     sscanf(&rxBuffer[8], "%d", &id); 
                     
-                    if(id >= 0 && id <= 7) // Hỗ trợ từ ID 0 đến 7
+                    if(id >= 0 && id <= 6) // Hỗ trợ từ ID 0 đến 6
                     {
                         BatteryConfig_Select(id);
                     }

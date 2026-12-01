@@ -12,22 +12,22 @@ const BatteryConfig_t BatteryDatabase[] = {
     {"Custom", 2.0f, 3.7f, 4.2f, 3.0f},
     
     // ID 1: Generic 18650 1.2Ah
-    {"Generic 1.2Ah", 1.2f, 3.7f, 4.2f, 2.75f},
+    {"Generic 1.2Ah", 1.2f, 3.7f, 4.2f, 3.0f},
     
     // ID 2: Generic 18650 1.6Ah
-    {"Generic 1.6Ah", 1.6f, 3.7f, 4.2f, 2.75f},
+    {"Generic 1.6Ah", 1.6f, 3.7f, 4.2f, 3.0f},
     
     // ID 3: Generic 18650 1.8Ah
-    {"Generic 1.8Ah", 1.8f, 3.7f, 4.2f, 2.75f},
+    {"Generic 1.8Ah", 1.8f, 3.7f, 4.2f, 3.0f},
     
     // ID 4: Generic 18650 2.0Ah
-    {"Generic 2.0Ah", 2.0f, 3.7f, 4.2f, 2.75f},
+    {"Generic 2.0Ah", 2.0f, 3.7f, 4.2f, 3.0f},
     
     // ID 5: Generic 18650 2.2Ah
-    {"Generic 2.2Ah", 2.2f, 3.7f, 4.2f, 2.75f},
+    {"Generic 2.2Ah", 2.2f, 3.7f, 4.2f, 3.0f},
     
     // ID 6: Generic 18650 3.0Ah
-    {"Generic 3.0Ah", 3.0f, 3.7f, 4.2f, 2.75f}
+    {"Generic 3.0Ah", 3.0f, 3.7f, 4.2f, 3.0f}
 };
 
 #define BATTERY_DB_SIZE (sizeof(BatteryDatabase) / sizeof(BatteryConfig_t))

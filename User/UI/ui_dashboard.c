@@ -239,7 +239,7 @@ void UI_UpdateDashboard(void)
     if (fabsf(Battery.Current - last_current) >= 0.005f || force_redraw) {
         last_current = Battery.Current;
         sprintf(buf, "%+5.2fA", Battery.Current);
-        uint16_t i_col = (Battery.Current > 0.01f) ? EV_ORANGE : ((Battery.Current < -0.01f) ? EV_GREEN : EV_WHITE);
+        uint16_t i_col = (fabsf(Battery.Current) > 1.5f) ? EV_RED : ((Battery.Current > 0.01f) ? EV_ORANGE : ((Battery.Current < -0.01f) ? EV_GREEN : EV_WHITE));
         ST7789_WriteString(26, 82, buf, Font_7x10, i_col, EV_PANEL_BG);
     }
 
@@ -287,12 +287,12 @@ void UI_UpdateDashboard(void)
     uint8_t ina_ok = (Battery.INA219Ready && Battery.BusReadOK);
 
     if (ina_ok && battery_connected) {
-        // Giải phương trình vi phân mô hình Thevenin 1RC
+        // Giải phương trình vi phân mô hình Thevenin 1RC (I > 0 là xả: điện áp sụt dưới OCV)
         float exp_factor = 0.9231f; // exp(-1.0 / 12.5)
         dt_Vp = dt_Vp * exp_factor + Battery.Current * dt_R1 * (1.0f - exp_factor);
 
-        float dt_ocv = (3.20f + (Battery.SOC / 100.0f) * 1.00f) * 4.0f;
-        dt_Vest = dt_ocv + Battery.Current * dt_R0 + dt_Vp;
+        float dt_ocv = (3.30f + (Battery.SOC / 100.0f) * 0.90f) * 4.0f;
+        dt_Vest = dt_ocv - Battery.Current * dt_R0 - dt_Vp;
 
         float err_v = fabsf(Battery.Voltage - dt_Vest);
         dt_accuracy = 100.0f - (err_v / Battery.Voltage * 100.0f);

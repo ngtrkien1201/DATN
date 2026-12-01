@@ -233,6 +233,10 @@ function updateAlerts(d, timeStr) {
         alertsHtml += `<div class="alert-item alert-danger"><i data-lucide="battery-warning"></i> Cảnh báo sụt áp sâu Pack: ${d.real.voltage}V < 10.0V! Cần ngắt tải ngay.</div>`;
     }
 
+    if (d.real && d.real.ocp_latched) {
+        alertsHtml += `<div class="alert-item alert-danger" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;"><span><i data-lucide="shield-alert"></i> Ngắt bảo vệ Quá dòng (OCP Latched): MOSFET PB0 đang khóa tải! Hãy giảm/rút tải rồi mở khóa.</span><button type="button" class="btn-outline" style="padding:4px 10px; font-size:12px; border-color:#ef4444; color:#fecaca;" onclick="unlatchOCP()">Mở khóa tải</button></div>`;
+    }
+
     if (Math.abs(Number(d.real.current || 0)) > 1.5) {
         alertsHtml += `<div class="alert-item alert-danger"><i data-lucide="zap"></i> Cảnh báo quá dòng: ${d.real.current}A vượt ngưỡng an toàn 1.5A!</div>`;
     }
@@ -241,8 +245,10 @@ function updateAlerts(d, timeStr) {
         alertsHtml += `<div class="alert-item alert-warning"><i data-lucide="battery"></i> Dung lượng pin thấp: SOC = ${d.real.soc}%. Khuyến nghị sạc bổ sung.</div>`;
     }
     
-    if (d.real.temperature >= 45.0) {
-        alertsHtml += `<div class="alert-item alert-danger"><i data-lucide="thermometer"></i> Cảnh báo nhiệt độ cao: ${d.real.temperature}°C!</div>`;
+    if (d.real.temperature >= 50.0) {
+        alertsHtml += `<div class="alert-item alert-danger"><i data-lucide="thermometer"></i> Ngắt quá nhiệt nguy hiểm: ${d.real.temperature}°C (&ge; 50°C)!</div>`;
+    } else if (d.real.temperature >= 45.0) {
+        alertsHtml += `<div class="alert-item alert-warning"><i data-lucide="thermometer"></i> Cảnh báo nhiệt độ tăng cao: ${d.real.temperature}°C!</div>`;
     }
     
     if (alertsHtml === '') {
@@ -257,6 +263,7 @@ function updateAlerts(d, timeStr) {
 // 3.1 ANOMALY HISTORY TABLE MANAGEMENT
 // ============================================================
 let lastRecordedAnomaly = null;
+let lastRenderedRowKey = null;
 
 function addAnomalyRow(tbody, record) {
     const isWarning = record.level === 'Warning' || record.level === 'Cảnh báo';
@@ -401,7 +408,7 @@ function applyDemoScenario(data) {
     const packVoltage = scenario.cells.reduce((sum, value) => sum + value, 0);
     const power = scenario.current * packVoltage;
     const aiNames = ['Normal Operation', 'Over-voltage', 'Under-voltage', 'Over-current', 'Over-heat', 'Cell Imbalance'];
-    d.real = { ...d.real, voltage: +packVoltage.toFixed(2), current: scenario.current, power: +power.toFixed(2), temperature: scenario.temperature, soc: scenario.soc, status: 'Discharging' };
+    d.real = { ...d.real, voltage: +packVoltage.toFixed(2), current: scenario.current, power: +power.toFixed(2), temperature: scenario.temperature, soc: scenario.soc, status: 'Discharging', ocp_latched: scenario.ai === 3, mosfet_on: (scenario.ai === 0 || scenario.ai === 5) };
     d.cells = { ...d.cells, cv: scenario.cells, csoc: scenario.cells.map(() => scenario.soc), cai_class: scenario.cells.map((_, i) => scenario.ai === 5 ? (i === 2 ? 5 : 0) : scenario.ai) };
     d.edge_ai = { ...d.edge_ai, status: 'Running (DEMO)', status_label: scenario.ai === 0 ? 'Normal' : (scenario.ai === 5 ? 'Warning' : 'Alert'), anomaly_class: aiNames[scenario.ai], anomaly_score: scenario.ai === 0 ? 0.04 : (scenario.ai === 5 ? 0.55 : 0.96), confidence: scenario.ai === 0 ? 96 : 96, inference_time: 1.2 };
     d.twin = { ...d.twin, voltage: +(packVoltage - 0.08).toFixed(2), terminal_voltage: +(packVoltage - 0.08).toFixed(2), ocv: +(packVoltage + 0.12).toFixed(2), soc: Math.max(0, scenario.soc - 1.5), remaining_capacity: +(2.2 * scenario.soc / 100).toFixed(2) };
@@ -522,6 +529,19 @@ function renderDashboard(d) {
     
     if(document.getElementById('ov-soc')) document.getElementById('ov-soc').innerText = d.real.soc + ' %';
     if(document.getElementById('ov-soh')) document.getElementById('ov-soh').innerText = d.real.soh + ' %';
+    const ovMosEl = document.getElementById('ov-mos');
+    if (ovMosEl) {
+        if (d.real.ocp_latched) {
+            ovMosEl.innerText = 'Khóa OCP (OFF)';
+            ovMosEl.className = 'text-red';
+        } else if (d.real.mosfet_on === false) {
+            ovMosEl.innerText = 'Đang ngắt (OFF)';
+            ovMosEl.className = 'text-orange';
+        } else {
+            ovMosEl.innerText = 'Đang đóng (ON)';
+            ovMosEl.className = 'text-green';
+        }
+    }
     if(document.getElementById('ov-cycle')) document.getElementById('ov-cycle').innerText = d.twin.cycle_count;
     
     if(document.getElementById('ov-tv')) document.getElementById('ov-tv').innerText = d.twin.terminal_voltage + ' V';
@@ -804,31 +824,51 @@ function renderDashboard(d) {
 
     // Tự động đẩy bản ghi telemetry mới vào bảng (khi có tín hiệu phần cứng hoặc chạy demo)
     const telTbody = document.getElementById('tel-tbody');
-    if (telTbody && (isOnline || d.demo_mode) && d.real && d.real.voltage > 0) {
-        const rawIso = d.timestamp || new Date().toISOString();
-        const rowKey = `${rawIso}_${d.real.voltage}_${d.real.current}`;
+    const dataTbody = document.getElementById('telemetry-table-body');
+    if ((telTbody || dataTbody) && (isOnline || d.demo_mode) && d.real && d.real.voltage > 0) {
+        const rawIso = (d.sync_metrics && d.sync_metrics.last_update) || d.timestamp || new Date().toISOString();
+        const rowKey = `${rawIso}_${d.real.voltage}_${d.real.current}_${d.real.ocp_latched ? 1 : 0}`;
         
         if (rowKey !== lastRenderedRowKey) {
             lastRenderedRowKey = rowKey;
             
-            const tr = document.createElement('tr');
-            tr.innerHTML = `
-                <td>${timeStr}</td>
-                <td><strong>${d.real.voltage}</strong></td>
-                <td>${d.real.current}</td>
-                <td>${(d.real.power || (d.real.voltage * d.real.current)).toFixed(2)}</td>
-                <td>${d.real.temperature}</td>
-                <td class="text-green">${d.real.soc}%</td>
-                <td>${d.real.soh}%</td>
-                <td><span class="status-badge ${d.edge_ai && d.edge_ai.status_label === 'Normal' ? 'badge-green' : 'badge-orange'}">${AI_CLASS_MAP_VN[d.edge_ai ? d.edge_ai.anomaly_class : 'Normal Operation'] || (d.edge_ai ? d.edge_ai.anomaly_class : 'Bình thường')}</span></td>
-            `;
-            if (telTbody.firstChild) {
-                telTbody.insertBefore(tr, telTbody.firstChild);
-            } else {
-                telTbody.appendChild(tr);
+            if (telTbody) {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td>${timeStr}</td>
+                    <td><strong>${d.real.voltage}</strong></td>
+                    <td>${d.real.current}</td>
+                    <td>${(d.real.power || (d.real.voltage * d.real.current)).toFixed(2)}</td>
+                    <td>${d.real.temperature}</td>
+                    <td class="text-green">${d.real.soc}%</td>
+                    <td>${d.real.soh}%</td>
+                    <td><span class="status-badge ${d.edge_ai && d.edge_ai.status_label === 'Normal' ? 'badge-green' : 'badge-orange'}">${AI_CLASS_MAP_VN[d.edge_ai ? d.edge_ai.anomaly_class : 'Normal Operation'] || (d.edge_ai ? d.edge_ai.anomaly_class : 'Bình thường')}</span></td>
+                `;
+                if (telTbody.firstChild) {
+                    telTbody.insertBefore(tr, telTbody.firstChild);
+                } else {
+                    telTbody.appendChild(tr);
+                }
+                if (telTbody.children.length > 50) {
+                    telTbody.removeChild(telTbody.lastChild);
+                }
             }
-            if (telTbody.children.length > 50) {
-                telTbody.removeChild(telTbody.lastChild);
+
+            if (dataTbody) {
+                const emptyRow = dataTbody.querySelector('.empty-state');
+                if (emptyRow) dataTbody.innerHTML = '';
+                const aiLabelMap = { 'Over-voltage': 1, 'Under-voltage': 2, 'Over-current': 3, 'Over-heat': 4, 'Cell Imbalance': 5 };
+                const rawClsName = d.edge_ai ? d.edge_ai.anomaly_class : 'Normal Operation';
+                addTelemetryRow(dataTbody, {
+                    timestamp: timeStr,
+                    voltage: d.real.voltage,
+                    current: d.real.current,
+                    temperature: d.real.temperature,
+                    soc: d.real.soc,
+                    cv: d.cells ? d.cells.cv : [0, 0, 0, 0],
+                    ai_class: d.real.ocp_latched ? 3 : (aiLabelMap[rawClsName] || 0),
+                    fault_flags: d.real.ocp_latched ? 'OC' : 'NORMAL'
+                }, true);
             }
         }
     }
@@ -924,6 +964,29 @@ async function updateBatteryConfig() {
     } catch (e) {
         console.error("Config error:", e);
         alert("Lỗi kết nối khi gửi cấu hình.");
+    }
+}
+
+async function unlatchOCP() {
+    if (!confirm("Xác nhận bạn đã rút hoặc giảm tải xuống dưới 1.5 A và muốn mở khóa MOSFET cấp điện lại?")) {
+        return;
+    }
+
+    try {
+        const res = await fetch('/api/command', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ command: 'UNLATCH' })
+        });
+
+        if (res.ok) {
+            alert("Đã gửi lệnh UNLATCH mở khóa bảo vệ quá dòng xuống thiết bị!");
+        } else {
+            alert("Lỗi khi gửi lệnh mở khóa quá dòng.");
+        }
+    } catch (e) {
+        console.error("Unlatch error:", e);
+        alert("Lỗi kết nối tới Server.");
     }
 }
 

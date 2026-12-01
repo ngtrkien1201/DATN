@@ -58,6 +58,7 @@ volatile AlarmLevel currentAlarm = ALARM_OFF;
 enum DemoMode { DEMO_DISABLED, DEMO_NORMAL, DEMO_IMBALANCE, DEMO_FAULT };
 volatile DemoMode demoMode = DEMO_DISABLED;
 volatile AlarmLevel telemetryAlarm = ALARM_OFF;
+volatile int telemetryAiClass = 0;
 volatile int demoAiClass = 0;
 
 void sendStm32Command(const char* mosfetCmd, const char* aiResCmd)
@@ -127,8 +128,15 @@ bool applyGatewayCommand(const String &command)
         currentAlarm = telemetryAlarm;
         demoAiClass = 0;
         // Thoat demo: Tra lai tu dong cho cam bien STM32 dong thoi reset man hinh TFT ve dung trang thai AI
-        const char* exitAiRes = (currentAlarm == ALARM_FAULT) ? "AI_RES:1,99.5" :
-                                ((currentAlarm == ALARM_WARNING) ? "AI_RES:5,85.0" : "AI_RES:0,99.0");
+        char exitAiRes[24];
+        if (currentAlarm == ALARM_FAULT) {
+            int cls = (telemetryAiClass >= 1 && telemetryAiClass <= 4) ? telemetryAiClass : 1;
+            snprintf(exitAiRes, sizeof(exitAiRes), "AI_RES:%d,99.5", cls);
+        } else if (currentAlarm == ALARM_WARNING) {
+            snprintf(exitAiRes, sizeof(exitAiRes), "AI_RES:5,85.0");
+        } else {
+            snprintf(exitAiRes, sizeof(exitAiRes), "AI_RES:0,99.0");
+        }
         sendStm32Command("MOSFET:AUTO", exitAiRes);
     } else {
         return false;
@@ -278,13 +286,15 @@ void setup()
 
     TfLiteStatus allocate_status = interpreter->AllocateTensors();
     if (allocate_status != kTfLiteOk) {
-        Serial.println("LOI: Khong du bo nho Tensor Arena!");
-        return;
+        Serial.println("LOI: Khong du bo nho Tensor Arena! Chay che do Guardrail an toan.");
+        interpreter = nullptr;
+        input = nullptr;
+        output = nullptr;
+    } else {
+        input = interpreter->input(0);
+        output = interpreter->output(0);
+        Serial.println("-> Edge AI Model san sang!");
     }
-
-    input = interpreter->input(0);
-    output = interpreter->output(0);
-    Serial.println("-> Edge AI Model san sang!");
 
     secureClient.setInsecure();
 
@@ -328,6 +338,7 @@ void processBatteryTelemetry(String jsonString)
     float T      = doc["T"] | 0.0f;
     int pack_soc = doc["SOC"] | 0;
     int pack_soh = doc["SOH"] | 100;
+    bool ocp_latched = (doc["OCP"] | 0) != 0;
 
     // === KIỂM TRA PIN ĐÃ LẮP CHƯA ===
     // Nếu Pack Voltage < 1.0V → STM32 đang chạy bằng USB nhưng chưa lắp pin
@@ -428,7 +439,7 @@ void processBatteryTelemetry(String jsonString)
 
         if      (cell_v > CELL_OV_THRESHOLD)                                                cell_class = 1;
         else if (cell_v < CELL_UV_THRESHOLD)                                                cell_class = 2;
-        else if (fabsf(I) > PACK_OC_THRESHOLD)                                              cell_class = 3;
+        else if (ocp_latched || fabsf(I) > PACK_OC_THRESHOLD)                               cell_class = 3;
         else if (T > PACK_OT_THRESHOLD)                                                     cell_class = 4;
         else if (cell_imbalance > CELL_IMBALANCE_MAX && pack_soc > 5 && cell_v == min_cell_v) cell_class = 5;
 
@@ -442,19 +453,19 @@ void processBatteryTelemetry(String jsonString)
     // Nếu không vi phạm ngưỡng cứng nào thì không cho TFLite tự kích báo động giả
     // ============================================================
     String fault_flags = "";
-    if (max_cell_v > CELL_OV_THRESHOLD) { fault_flags += (fault_flags.length() > 0 ? ",OV" : "OV"); }
-    if (min_cell_v < CELL_UV_THRESHOLD) { fault_flags += (fault_flags.length() > 0 ? ",UV" : "UV"); }
-    if (fabsf(I) > PACK_OC_THRESHOLD)   { fault_flags += (fault_flags.length() > 0 ? ",OC" : "OC"); }
-    if (T > PACK_OT_THRESHOLD)          { fault_flags += (fault_flags.length() > 0 ? ",OT" : "OT"); }
+    if (max_cell_v > CELL_OV_THRESHOLD)                   { fault_flags += (fault_flags.length() > 0 ? ",OV" : "OV"); }
+    if (min_cell_v < CELL_UV_THRESHOLD)                   { fault_flags += (fault_flags.length() > 0 ? ",UV" : "UV"); }
+    if (ocp_latched || fabsf(I) > PACK_OC_THRESHOLD)      { fault_flags += (fault_flags.length() > 0 ? ",OC" : "OC"); }
+    if (T > PACK_OT_THRESHOLD)                            { fault_flags += (fault_flags.length() > 0 ? ",OT" : "OT"); }
     if (cell_imbalance > CELL_IMBALANCE_MAX && pack_soc > 5) {
         fault_flags += (fault_flags.length() > 0 ? ",CI" : "CI");
     }
 
     // Phân xử nhãn chính: Chỉ cho phép báo lỗi khi thực sự vi phạm ngưỡng an toàn vật lý
-    if      (max_cell_v > CELL_OV_THRESHOLD) { pack_ai_class = 1; pack_ai_score = 99.5f; }
-    else if (min_cell_v < CELL_UV_THRESHOLD) { pack_ai_class = 2; pack_ai_score = 99.5f; }
-    else if (fabsf(I) > PACK_OC_THRESHOLD)   { pack_ai_class = 3; pack_ai_score = 99.5f; }
-    else if (T > PACK_OT_THRESHOLD)          { pack_ai_class = 4; pack_ai_score = 99.5f; }
+    if      (max_cell_v > CELL_OV_THRESHOLD)              { pack_ai_class = 1; pack_ai_score = 99.5f; }
+    else if (min_cell_v < CELL_UV_THRESHOLD)              { pack_ai_class = 2; pack_ai_score = 99.5f; }
+    else if (ocp_latched || fabsf(I) > PACK_OC_THRESHOLD) { pack_ai_class = 3; pack_ai_score = 99.5f; }
+    else if (T > PACK_OT_THRESHOLD)                       { pack_ai_class = 4; pack_ai_score = 99.5f; }
     else if (cell_imbalance > CELL_IMBALANCE_MAX && pack_soc > 5) {
         pack_ai_class = 5;
         pack_ai_score = fminf(99.5f, 75.0f + (cell_imbalance - CELL_IMBALANCE_MAX) * 100.0f);
@@ -523,6 +534,7 @@ void processBatteryTelemetry(String jsonString)
     // BƯỚC 3: PHẢN HỒI KẾT QUẢ AI TỨC THÌ VỀ STM32 QUA UART (~1.3ms)
     // ============================================================
     // [CAP NHAT CANH BAO TUC THI - 0 DELAY]
+    telemetryAiClass = pack_ai_class;
     if (pack_ai_class == 1 || pack_ai_class == 2 || pack_ai_class == 3 || pack_ai_class == 4) {
         telemetryAlarm = ALARM_FAULT;    // Su co nguy hiem -> Den Do sang dung yen + Coi keu
     } else if (pack_ai_class == 5 || cell_imbalance > CELL_IMBALANCE_MAX) {
