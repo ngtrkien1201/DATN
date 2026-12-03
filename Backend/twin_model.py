@@ -537,10 +537,13 @@ class BatteryTwin:
             anomaly_score = round(ai_confidence / 100.0, 3)
             ai_status_str = "Alert"
             
-        # Nếu chưa nhận được dữ liệu AI bao giờ, hoặc đã mất kết nối thì báo Waiting
-        has_ai_data = (self.edge_ai_state.get('AI_Time', 0) > 0
-                       and self.sync_status != "Disconnected")
-        ai_run_status = "Running (ESP32-S3)" if has_ai_data else "Waiting for Data"
+        # Giữ dữ liệu AI gần nhất khi mất kết nối; chỉ báo Waiting nếu chưa từng nhận dữ liệu AI
+        has_ai_history = self.edge_ai_state.get('AI_Time', 0) > 0
+        is_ai_live = has_ai_history and self.sync_status != "Disconnected"
+        ai_run_status = (
+            "Running (ESP32-S3)" if is_ai_live
+            else ("Last Connected" if has_ai_history else "Waiting for Data")
+        )
 
         return {
             'real': self.real_state,
@@ -553,7 +556,7 @@ class BatteryTwin:
                 'soc_estimator': "Running",
                 'soh_estimator': "Running",
                 'prediction_engine': "Running",
-                'ai_layer': "Running" if has_ai_data else "Standby"
+                'ai_layer': "Running" if is_ai_live else "Standby"
             },
             'diagnostics': {
                 'update_freq': "1 Hz",
@@ -581,11 +584,11 @@ class BatteryTwin:
             'validation': self.validation,
             'edge_ai': {
                 'status': ai_run_status,
-                'status_label': ai_status_str,
-                'anomaly_class': class_name,
-                'anomaly_score': anomaly_score if has_ai_data else 0.0,
-                'confidence': round(ai_confidence, 1) if has_ai_data else 0.0,
-                'inference_time': ai_time_ms if has_ai_data else 0
+                'status_label': ai_status_str if has_ai_history else "Waiting",
+                'anomaly_class': class_name if has_ai_history else "Waiting",
+                'anomaly_score': anomaly_score if has_ai_history else 0.0,
+                'confidence': round(ai_confidence, 1) if has_ai_history else 0.0,
+                'inference_time': ai_time_ms if has_ai_history else 0
             },
             'metadata': {
                 'twin_id': 'Battery-001'

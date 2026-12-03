@@ -178,6 +178,7 @@ const SYNC_STATUS_MAP = {
 };
 
 const AI_CLASS_MAP_VN = {
+    "Waiting": "Đang chờ dữ liệu",
     "Normal Operation": "Bình thường (Normal)",
     "Normal": "Bình thường (Normal)",
     "Over-voltage": "Quá áp (Over-voltage)",
@@ -189,6 +190,7 @@ const AI_CLASS_MAP_VN = {
 };
 
 const AI_STATUS_LABEL_MAP = {
+    "Waiting": "Đang chờ dữ liệu",
     "Normal": "Bình thường (Normal)",
     "Warning": "Cảnh báo (Warning)",
     "Alert": "Nguy hiểm (Alert)"
@@ -582,7 +584,7 @@ function renderDashboard(d) {
     if(document.getElementById('lm-soc')) document.getElementById('lm-soc').innerHTML = `${d.real.soc} <small>%</small>`;
     
     const monitorPage = document.getElementById('live-page');
-    if(monitorPage && !monitorPage.classList.contains('hidden')) {
+    if(monitorPage && !monitorPage.classList.contains('hidden') && (isOnline || d.demo_mode)) {
         const liveTb = document.getElementById('live-table-body');
         if(liveTb) {
             const row = document.createElement('tr');
@@ -701,7 +703,10 @@ function renderDashboard(d) {
         const statusEl = document.getElementById('ai-status');
         if (statusEl) {
             const rawLabel = d.edge_ai.status_label || d.edge_ai.status;
-            statusEl.innerText = aiAvailable ? (AI_STATUS_LABEL_MAP[rawLabel] || rawLabel) : 'Đang chờ dữ liệu';
+            const statusText = AI_STATUS_LABEL_MAP[rawLabel] || rawLabel;
+            statusEl.innerText = aiAvailable
+                ? ((isOnline || d.demo_mode) ? statusText : `${statusText} (Dữ liệu gần nhất)`)
+                : 'Đang chờ dữ liệu';
             if (d.edge_ai.status_label === 'Normal') {
                 statusEl.className = 'text-green';
             } else if (d.edge_ai.status_label === 'Warning') {
@@ -728,7 +733,7 @@ function renderDashboard(d) {
         if(document.getElementById('ai-time')) document.getElementById('ai-time').innerText = aiAvailable ? d.edge_ai.inference_time + ' ms' : '--';
         
         // Cập nhật bảng Lịch sử phát hiện bất thường (Anomaly History) theo thời gian thực
-        if (d.edge_ai && (d.edge_ai.status_label === 'Warning' || d.edge_ai.status_label === 'Alert')) {
+        if (aiAvailable && (isOnline || d.demo_mode) && (d.edge_ai.status_label === 'Warning' || d.edge_ai.status_label === 'Alert')) {
             const tbody = document.getElementById('ai-history-body');
             if (tbody) {
                 const faultName = AI_CLASS_MAP_VN[rawAiClass] || rawAiClass;
