@@ -297,8 +297,9 @@ async function loadInitialAIHistory() {
         if (!res.ok) return;
         const data = await res.json();
 
-        // 1. Cập nhật bảng nhật ký telemetry thực tế trong trang Dữ liệu
+        // 1. Cập nhật bảng nhật ký telemetry thực tế trong trang Dữ liệu và Live Stream
         renderTelemetryTable(data);
+        renderLiveStreamTable(data);
 
         // 2. Cập nhật bảng sự cố AI trong trang Chẩn đoán AI
         if (tbody) {
@@ -331,6 +332,35 @@ async function loadInitialAIHistory() {
     } catch(err) {
         console.warn("Could not load initial AI history:", err);
     }
+}
+
+function formatTimestampLocal(ts) {
+    if (!ts) return '--:--:--';
+    if (typeof ts === 'string' && ts.includes('T')) {
+        const dt = new Date(ts);
+        if (!isNaN(dt.getTime())) return dt.toLocaleTimeString();
+        return ts.split('T')[1].slice(0, 8);
+    }
+    return String(ts);
+}
+
+function renderLiveStreamTable(data) {
+    const liveTb = document.getElementById('live-table-body');
+    if (!liveTb || !Array.isArray(data) || data.length === 0) return;
+    liveTb.innerHTML = '';
+    const recent = data.slice().reverse().slice(0, 30);
+    recent.forEach(row => {
+        const tStr = formatTimestampLocal(row.timestamp);
+        const v = Number(row.voltage || 0);
+        const i = Number(row.current || 0);
+        const t = Number(row.temperature || 0);
+        const p = row.power !== undefined ? Number(row.power || 0) : +(v * i).toFixed(3);
+        const e = row.energy !== undefined ? Number(row.energy || 0) : 0;
+        const soc = row.soc !== undefined ? row.soc : '--';
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${tStr}</td><td>${v} V</td><td>${i} A</td><td>${t} °C</td><td>${p} W</td><td>${e} Wh</td><td class="text-green">${soc} %</td>`;
+        liveTb.appendChild(tr);
+    });
 }
 
 function renderTelemetryTable(data) {
