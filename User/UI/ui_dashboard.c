@@ -252,9 +252,9 @@ void UI_UpdateDashboard(void)
     }
 
     // Năng lượng tiêu thụ
-    if (fabsf(Battery.Energy - last_energy) >= 0.01f || force_redraw) {
-        last_energy = Battery.Energy;
-        sprintf(buf, "%4.1fWh", Battery.Energy);
+    uint8_t energy_changed = (fabsf(Battery.Energy - last_energy) >= 0.005f || force_redraw);
+    if (energy_changed) {
+        sprintf(buf, "%5.2fWh", Battery.Energy);
         ST7789_WriteString(26, 110, buf, Font_7x10, EV_GRAY, EV_PANEL_BG);
     }
 
@@ -468,8 +468,9 @@ void UI_UpdateDashboard(void)
     }
 
     // Odometer & Chu kỳ
-    if (fabsf(Battery.Energy - last_energy) >= 0.01f || force_redraw) {
-        sprintf(buf, "%4.1fWh", Battery.Energy);
+    if (energy_changed) {
+        last_energy = Battery.Energy;
+        sprintf(buf, "%5.2fWh", Battery.Energy);
         ST7789_WriteString(246, 204, buf, Font_7x10, EV_WHITE, EV_PANEL_BG);
     }
 
