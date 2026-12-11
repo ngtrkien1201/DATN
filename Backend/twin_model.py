@@ -19,6 +19,20 @@ def interpolate_ocv(soc, s_count=4):
             return (y0 + (y1 - y0) * ((soc - x0) / (x1 - x0))) * s_count
     return 3.7 * s_count
 
+def ocv_to_soc(voltage, s_count=4):
+    """Inverse lookup from OCV voltage to continuous float SOC (%)."""
+    soc_points = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100]
+    ocv_points = [3.30, 3.50, 3.60, 3.68, 3.70, 3.72, 3.74, 3.76, 3.78, 3.80, 3.82, 3.84, 3.87, 3.91, 3.95, 3.98, 4.02, 4.08, 4.11, 4.15, 4.20]
+    cell_v = voltage / max(s_count, 1)
+    if cell_v <= ocv_points[0]: return 0.0
+    if cell_v >= ocv_points[-1]: return 100.0
+    for i in range(len(ocv_points) - 1):
+        if ocv_points[i] <= cell_v <= ocv_points[i + 1]:
+            v0, v1 = ocv_points[i], ocv_points[i + 1]
+            s0, s1 = soc_points[i], soc_points[i + 1]
+            return s0 + (s1 - s0) * ((cell_v - v0) / (v1 - v0))
+    return 50.0
+
 class BatteryTwin:
     def __init__(self):
         # 1. THÔNG SỐ VẬT LÝ CỦA MÔ HÌNH MẠCH TƯƠNG ĐƯƠNG (ECM Thevenin 1RC)
@@ -91,6 +105,7 @@ class BatteryTwin:
         self.sync_rate = 0.0
         self.sync_status = "Disconnected"
         self.sync_latency_ms = 0.0
+        self.twin_calc_version = 2
 
     def sync(self, real_data):
         """DIGITAL TWIN ENGINE - HÀM ĐỒNG BỘ & MÔ PHỎNG CHÍNH"""
@@ -158,11 +173,13 @@ class BatteryTwin:
         self.V_p = self.V_p * exp_factor + I * self.R1 * (1 - exp_factor)
         
         # BƯỚC 2: Ước lượng Điện trở trong (R0) & Convergence
-        # V_terminal = OCV - I * R0 - V_p => I * R0 = OCV - V_real - V_p
-        if abs(I) > 0.05:
-            estimated_R0 = abs(self.twin_ocv - self.real_state['voltage'] - self.V_p) / abs(I)
-            estimated_R0 = min(max(estimated_R0, 0.01), 0.2)
-            self.R0 = self.R0 * 0.95 + estimated_R0 * 0.05
+        # Chỉ ước lượng khi dòng đủ lớn (|I| >= 0.25A) để sụt áp I*R0 vượt nhiễu ADC,
+        # và kiểm tra đúng dấu vật lý: (OCV - V_real - V_p) / I > 0.
+        if abs(I) >= 0.25 and self.real_state['voltage'] > 6.0:
+            raw_r0 = (self.twin_ocv - self.real_state['voltage'] - self.V_p) / I
+            if raw_r0 > 0.0:
+                estimated_R0 = min(max(raw_r0, 0.06), 0.50)
+                self.R0 = self.R0 * 0.95 + estimated_R0 * 0.05
             
         self.residual = round(abs(self.V_p - prev_Vp), 6)
         self.convergence = "OK" if self.residual < 0.01 else "Converging"
@@ -181,7 +198,8 @@ class BatteryTwin:
             self.cycle_count += 1
             self.coulomb_accumulator -= self.capacity_As
 
-        soh_from_resistance = max(0, min(100, 100 * (1 - (self.R0 - self.R0_nominal) / self.R0_nominal)))
+        # Chuẩn Li-ion: R0 tăng gấp đôi (2 * R0_nominal) ứng với ngưỡng EOL (SOH = 80%)
+        soh_from_resistance = max(0.0, min(100.0, 100.0 - 20.0 * max(0.0, self.R0 - self.R0_nominal) / self.R0_nominal))
         self.internal_twin_soh = self.internal_twin_soh * 0.99 + soh_from_resistance * 0.01
 
         alpha = 0.05
@@ -211,28 +229,47 @@ class BatteryTwin:
         
         for idx in range(4):
             c_meas_v = float(self.cv[idx]) if idx < len(self.cv) else 0.0
-            if idx < len(self.csoc) and float(self.csoc[idx]) > 0:
-                c_soc = float(self.csoc[idx])
-            else:
-                c_soc = self.internal_twin_soc if self.internal_twin_soc is not None else 50.0
-            
-            c_ocv = interpolate_ocv(c_soc, s_count=1)
-            
+            r0_c = self.cell_twins[idx].get('r0', self.cell_R0_nominal)
+
             # Cập nhật phân cực Vp cho từng cell
             prev_vp_c = self.cell_twins[idx].get('v_p', 0.0)
             new_vp_c = prev_vp_c * exp_cell + I * self.cell_R1 * (1 - exp_cell)
+
+            # Tính SOC liên tục cho từng cell bằng Coulomb Counting + hiệu chỉnh OCV khi nghỉ
+            # Tránh vòng lặp tự tham chiếu từ CSOC (uint8_t cắt cụt theo V_meas trên STM32)
+            prev_c_soc = float(self.cell_twins[idx].get('soc', 0.0) or 0.0)
+            if c_meas_v > 1.5:
+                est_ocv_v = c_meas_v + I * r0_c + new_vp_c
+                soc_from_v = ocv_to_soc(est_ocv_v, s_count=1)
+                if prev_c_soc <= 0.0 or self.model_iteration <= 1:
+                    c_soc = soc_from_v
+                else:
+                    c_soc = max(0.0, min(100.0, prev_c_soc - (I * dt) / self.capacity_As * 100.0))
+                    if abs(I) < 0.03:
+                        # Pin nghỉ: kéo mượt SOC về mức OCV thực
+                        c_soc = c_soc * 0.95 + soc_from_v * 0.05
+                    elif abs(interpolate_ocv(c_soc, s_count=1) - est_ocv_v) > 0.15:
+                        # Sai lệch đột biến > 150mV (thay cell / nhảy áp): đồng bộ lại theo OCV
+                        c_soc = soc_from_v
+            elif idx < len(self.csoc) and float(self.csoc[idx]) > 0:
+                c_soc = float(self.csoc[idx])
+            else:
+                c_soc = self.internal_twin_soc if self.internal_twin_soc is not None else 50.0
+
+            c_ocv = interpolate_ocv(c_soc, s_count=1)
+            
             self.cell_twins[idx]['v_p'] = new_vp_c
             self.cell_twins[idx]['v_p_mv'] = round(new_vp_c * 1000, 1)
             self.cell_twins[idx]['ocv'] = round(c_ocv, 3)
             self.cell_twins[idx]['v_meas'] = round(c_meas_v, 3)
-            self.cell_twins[idx]['soc'] = round(c_soc, 1)
+            self.cell_twins[idx]['soc'] = round(c_soc, 2)
             
-            # Ước lượng nội trở R0 từng cell (OCV - V_meas - V_p = I * R0)
-            r0_c = self.cell_twins[idx].get('r0', self.cell_R0_nominal)
-            if abs(I) > 0.05 and c_meas_v > 1.5:
-                est_r0_c = abs(c_ocv - c_meas_v - new_vp_c) / abs(I)
-                est_r0_c = min(max(est_r0_c, 0.015), 0.200) # Giới hạn dải hợp lý: 15mOhm - 200mOhm
-                r0_c = r0_c * 0.95 + est_r0_c * 0.05
+            # Ước lượng nội trở R0 từng cell: chỉ cập nhật khi |I| >= 0.25A và đúng dấu vật lý
+            if abs(I) >= 0.25 and c_meas_v > 1.5:
+                raw_r0_c = (c_ocv - c_meas_v - new_vp_c) / I
+                if raw_r0_c > 0.0:
+                    est_r0_c = min(max(raw_r0_c, 0.015), 0.200) # Giới hạn dải hợp lý: 15mOhm - 200mOhm
+                    r0_c = r0_c * 0.95 + est_r0_c * 0.05
             self.cell_twins[idx]['r0'] = r0_c
             self.cell_twins[idx]['r0_mohm'] = round(r0_c * 1000, 1)
             
@@ -244,8 +281,8 @@ class BatteryTwin:
             res_c = abs(c_meas_v - v_term_c)
             self.cell_twins[idx]['residual_mv'] = round(res_c * 1000, 1)
             
-            # SOH từng cell
-            soh_c_res = max(0, min(100, 100 * (1 - (r0_c - self.cell_R0_nominal) / self.cell_R0_nominal)))
+            # SOH từng cell theo chuẩn Li-ion: R0 tăng gấp đôi (2 * R0_nom = 90mOhm) -> SOH = 80%
+            soh_c_res = max(0.0, min(100.0, 100.0 - 20.0 * max(0.0, r0_c - self.cell_R0_nominal) / self.cell_R0_nominal))
             prev_soh_c = self.cell_twins[idx].get('soh', 100.0)
             self.cell_twins[idx]['soh'] = round(prev_soh_c * 0.99 + soh_c_res * 0.01, 1)
             
@@ -443,7 +480,8 @@ class BatteryTwin:
             'csoh': self.csoh,
             'cai_class': self.cai_class,
             'edge_ai_state': self.edge_ai_state,
-            'cell_twins': self.cell_twins
+            'cell_twins': self.cell_twins,
+            'twin_calc_version': self.twin_calc_version
         }
 
     def from_dict(self, data):
@@ -476,6 +514,18 @@ class BatteryTwin:
         self.cai_class = data.get('cai_class', self.cai_class)
         self.edge_ai_state = data.get('edge_ai_state', self.edge_ai_state)
         self.cell_twins = data.get('cell_twins', self.cell_twins)
+
+        # Tự động làm sạch trạng thái R0/SOH bị lệch từ phiên bản tính toán cũ (v1)
+        if data.get('twin_calc_version', 1) < 2:
+            self.R0 = self.R0_nominal
+            self.internal_twin_soh = None
+            for cell in self.cell_twins:
+                cell['r0'] = self.cell_R0_nominal
+                cell['r0_mohm'] = round(self.cell_R0_nominal * 1000, 1)
+                cell['soh'] = 100.0
+                cell['soc'] = 0.0
+                cell['status'] = 'Normal'
+        self.twin_calc_version = 2
 
     # ================================================================
     # API RESPONSE: Trả về toàn bộ trạng thái cho Dashboard

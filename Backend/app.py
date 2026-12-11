@@ -421,6 +421,7 @@ def reset_soh():
         save_pending_command("RESET_SOH")
         _load_state()
         battery_twin_instance.internal_twin_soh = 100.0
+        battery_twin_instance.R0 = battery_twin_instance.R0_nominal
         battery_twin_instance.cycle_count = 0
         battery_twin_instance.coulomb_accumulator = 0.0
         battery_twin_instance.csoh = [100, 100, 100, 100]
@@ -429,6 +430,9 @@ def reset_soh():
         battery_twin_instance.twin_state['soh'] = 100.0
         for cell in battery_twin_instance.cell_twins:
             cell['soh'] = 100.0
+            cell['r0'] = battery_twin_instance.cell_R0_nominal
+            cell['r0_mohm'] = round(battery_twin_instance.cell_R0_nominal * 1000, 1)
+            cell['status'] = 'Normal'
         _save_state()
         return jsonify({"status": "success", "message": "Command RESET_SOH queued for ESP32"}), 200
     except Exception as e:
