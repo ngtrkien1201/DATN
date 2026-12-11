@@ -105,6 +105,7 @@ class BatteryTwin:
         self.sync_rate = 0.0
         self.sync_status = "Disconnected"
         self.sync_latency_ms = 0.0
+        self.prev_I = None
         self.twin_calc_version = 2
 
     def sync(self, real_data):
@@ -226,16 +227,18 @@ class BatteryTwin:
         # BƯỚC 4b: CẬP NHẬT MÔ HÌNH DIGITAL TWIN CHO TỪNG CELL 18650 (CELL-LEVEL TWIN)
         tau_cell = self.cell_R1 * self.cell_C1
         exp_cell = math.exp(-dt / tau_cell)
+        dI = (I - self.prev_I) if self.prev_I is not None else 0.0
         
         for idx in range(4):
             c_meas_v = float(self.cv[idx]) if idx < len(self.cv) else 0.0
+            prev_c_meas_v = float(self.cell_twins[idx].get('v_meas', 0.0) or 0.0)
             r0_c = self.cell_twins[idx].get('r0', self.cell_R0_nominal)
 
             # Cập nhật phân cực Vp cho từng cell
             prev_vp_c = self.cell_twins[idx].get('v_p', 0.0)
             new_vp_c = prev_vp_c * exp_cell + I * self.cell_R1 * (1 - exp_cell)
 
-            # Tính SOC liên tục cho từng cell bằng Coulomb Counting + hiệu chỉnh OCV khi nghỉ
+            # Tính SOC liên tục cho từng cell bằng Coulomb Counting + hiệu chỉnh OCV khi nghỉ/nhảy áp
             # Tránh vòng lặp tự tham chiếu từ CSOC (uint8_t cắt cụt theo V_meas trên STM32)
             prev_c_soc = float(self.cell_twins[idx].get('soc', 0.0) or 0.0)
             if c_meas_v > 1.5:
@@ -245,12 +248,12 @@ class BatteryTwin:
                     c_soc = soc_from_v
                 else:
                     c_soc = max(0.0, min(100.0, prev_c_soc - (I * dt) / self.capacity_As * 100.0))
-                    if abs(I) < 0.03:
-                        # Pin nghỉ: kéo mượt SOC về mức OCV thực
-                        c_soc = c_soc * 0.95 + soc_from_v * 0.05
-                    elif abs(interpolate_ocv(c_soc, s_count=1) - est_ocv_v) > 0.15:
-                        # Sai lệch đột biến > 150mV (thay cell / nhảy áp): đồng bộ lại theo OCV
+                    # Kiểm tra nhảy áp đột biến (> 150mV) ở mọi chế độ kể cả khi Idle
+                    if abs(interpolate_ocv(c_soc, s_count=1) - est_ocv_v) > 0.15:
                         c_soc = soc_from_v
+                    elif abs(I) < 0.12:
+                        # Khi pin nghỉ hoặc dòng rất nhỏ: kéo mượt SOC về mức OCV thực
+                        c_soc = c_soc * 0.85 + soc_from_v * 0.15
             elif idx < len(self.csoc) and float(self.csoc[idx]) > 0:
                 c_soc = float(self.csoc[idx])
             else:
@@ -264,8 +267,17 @@ class BatteryTwin:
             self.cell_twins[idx]['v_meas'] = round(c_meas_v, 3)
             self.cell_twins[idx]['soc'] = round(c_soc, 2)
             
-            # Ước lượng nội trở R0 từng cell: chỉ cập nhật khi |I| >= 0.25A và đúng dấu vật lý
-            if abs(I) >= 0.25 and c_meas_v > 1.5:
+            # Ước lượng nội trở R0 từng cell:
+            # 1) Phương pháp xung bước (Delta V / Delta I) khi dòng thay đổi |dI| >= 0.12A (không phụ thuộc bảng OCV)
+            if abs(dI) >= 0.12 and c_meas_v > 1.5 and prev_c_meas_v > 1.5:
+                dV = c_meas_v - prev_c_meas_v
+                dVp = new_vp_c - prev_vp_c
+                step_r0 = -(dV + dVp) / dI
+                if 0.010 <= step_r0 <= 0.250:
+                    est_r0_c = min(max(step_r0, 0.015), 0.200)
+                    r0_c = r0_c * 0.80 + est_r0_c * 0.20
+            # 2) Phương pháp ECM trạng thái ổn định khi có dòng tải |I| >= 0.15A và đúng dấu vật lý
+            elif abs(I) >= 0.15 and c_meas_v > 1.5:
                 raw_r0_c = (c_ocv - c_meas_v - new_vp_c) / I
                 if raw_r0_c > 0.0:
                     est_r0_c = min(max(raw_r0_c, 0.015), 0.200) # Giới hạn dải hợp lý: 15mOhm - 200mOhm
@@ -293,6 +305,12 @@ class BatteryTwin:
                 self.cell_twins[idx]['status'] = 'Warning'
             else:
                 self.cell_twins[idx]['status'] = 'Normal'
+
+        # Đồng bộ nội trở Pack = tổng nội trở 4 cell mắc nối tiếp khi cả 4 cell đọc hợp lệ
+        if len(self.cv) >= 4 and all(float(v) > 1.5 for v in self.cv[:4]):
+            self.R0 = round(sum(c['r0'] for c in self.cell_twins), 4)
+            self.twin_state['internal_resistance'] = round(self.R0 * 1000, 2)
+        self.prev_I = I
 
         # BƯỚC 5: Tính Sai số & Model Confidence
         v_diff = abs(self.twin_state['voltage'] - self.real_state['voltage'])
@@ -481,6 +499,7 @@ class BatteryTwin:
             'cai_class': self.cai_class,
             'edge_ai_state': self.edge_ai_state,
             'cell_twins': self.cell_twins,
+            'prev_I': self.prev_I,
             'twin_calc_version': self.twin_calc_version
         }
 
@@ -514,6 +533,7 @@ class BatteryTwin:
         self.cai_class = data.get('cai_class', self.cai_class)
         self.edge_ai_state = data.get('edge_ai_state', self.edge_ai_state)
         self.cell_twins = data.get('cell_twins', self.cell_twins)
+        self.prev_I = data.get('prev_I', None)
 
         # Tự động làm sạch trạng thái R0/SOH bị lệch từ phiên bản tính toán cũ (v1)
         if data.get('twin_calc_version', 1) < 2:
